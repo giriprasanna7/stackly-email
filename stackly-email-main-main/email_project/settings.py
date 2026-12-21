@@ -27,8 +27,11 @@ SECRET_KEY = os.environ.get('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG') == 'True'
 
-ALLOWED_HOSTS = ["34.208.181.79"]
-
+ALLOWED_HOSTS = [
+    'localhost',
+    '127.0.0.1',
+    '16.4.43.140',
+]
 
 # Application definition
 
@@ -89,16 +92,15 @@ ASGI_APPLICATION = 'email_project.asgi.application'
 # }
 
 DATABASES = {
-#    AWS database (must remain active)
     'default': {
-         'ENGINE': 'django.db.backends.mysql',
-         'NAME': 'stackly_db',
-         'USER': 'stackly_test',
-         'PASSWORD': 'password123',
-         'HOST': '127.0.0.1',
-         'PORT': '3306',
-     }
- 
+        'ENGINE': 'django.db.backends.mysql',
+        'NAME': os.getenv('DB_NAME', 'stackly_db'),
+        'USER': os.getenv('DB_USER', 'stackly_user'),
+        'PASSWORD': os.environ['DB_PASSWORD'],
+        'HOST': os.getenv('DB_HOST', '127.0.0.1'),
+        'PORT': os.getenv('DB_PORT', '3306'),
+    }
+
 }
    
  
@@ -133,7 +135,8 @@ TIME_ZONE = 'UTC'
 USE_I18N = True
 
 USE_TZ = True
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

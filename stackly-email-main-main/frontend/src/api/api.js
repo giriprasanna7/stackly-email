@@ -479,10 +479,9 @@ export const connectStatusWebSocket = (userId, onStatusUpdate) => {
   statusCallbacks.add(onStatusUpdate);
   
   // Create new connection
-  const WS_BASE = import.meta.env.PROD
-  ? `wss://${window.location.host}`
-  : "ws://localhost:8000";
-  // const wsUrl = `ws://localhost:8000/ws/${userId}?token=${token}`;
+const WS_BASE = import.meta.env.PROD
+  ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`
+  : "ws://localhost:8001/chat";
   const wsUrl = `${WS_BASE}/ws/${userId}?token=${token}`;
   statusSocket = new WebSocket(wsUrl);
   

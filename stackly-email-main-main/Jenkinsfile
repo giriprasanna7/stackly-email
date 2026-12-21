@@ -1,160 +1,169 @@
 pipeline {
     agent any
 
-    tools {
-        nodejs 'Node25'
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timestamps()
     }
 
     environment {
-        GIT_REPO   = 'https://github.com/Samratstackly/stackly-email-main.git'
+        GIT_REPO = 'https://github.com/giriprasanna7/stackly-email.git'
         GIT_BRANCH = 'main'
-
-        SSH_KEY     = 'aws-jenkens'   // 🔑 MUST exist in Jenkins
-        DEPLOY_USER = 'ubuntu'
-        DEPLOY_HOST = '40.192.66.67'
-        APP_DIR     = '/home/ubuntu/stackly-email'
+        PROJECT_DIR = 'stackly-email-main-main'
+        APP_DIR = '/var/www/email-app'
     }
 
     stages {
 
         stage('Checkout Code') {
             steps {
-                git url: "${GIT_REPO}", branch: "${GIT_BRANCH}"
+                git branch: "${GIT_BRANCH}",
+                    url: "${GIT_REPO}"
             }
         }
 
         stage('Check Tools') {
             steps {
                 sh '''
-                set -e
-                echo "🔍 Checking tools"
-
-                node -v
-                npm -v
-
-                if ! command -v rsync > /dev/null; then
-                    echo "❌ rsync not installed"
-                    exit 1
-                fi
+                    node -v
+                    npm -v
+                    python3 --version
+                    git --version
+                    rsync --version
                 '''
             }
         }
 
         stage('Build Frontend') {
             steps {
-                sh '''
-                set -e
+                dir("${PROJECT_DIR}/frontend") {
+                    sh '''
+                        set -e
 
-                if [ -d frontend ]; then
-                    echo "📦 Building frontend"
-                    cd frontend
-                    npm install
-                    npm run build
-                    cd ..
-                else
-                    echo "⚠️ No frontend folder found"
-                fi
-                '''
+                        if [ -f package-lock.json ]; then
+                            npm ci
+                        else
+                            npm install
+                        fi
+
+                        npm run build
+                        test -f dist/index.html
+                    '''
+                }
             }
         }
 
         stage('Deploy Code') {
             steps {
-                sshagent([env.SSH_KEY]) {
-                    sh """
+                sh '''
                     set -e
-                    echo "🚀 Deploying to EC2"
 
-                    rsync -avz --delete \
-                      -e "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
-                      --exclude='.git' \
-                      --exclude='node_modules' \
-                      --exclude='.env' \
-                      frontend \
-                      django_backend \
-                      email_project \
-                      fastapi_app \
-                      manage.py \
-                      requirements.txt \
-                      ${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}
-                    """
-                }
+                    test -f "$APP_DIR/.env"
+
+                    rsync -av \
+                        --exclude='.git' \
+                        --exclude='.env' \
+                        --exclude='venv/' \
+                        --exclude='node_modules/' \
+                        --exclude='__pycache__/' \
+                        --exclude='media/' \
+                        --exclude='staticfiles/' \
+                        "$PROJECT_DIR/django_backend" \
+                        "$PROJECT_DIR/email_project" \
+                        "$PROJECT_DIR/fastapi_app" \
+                        "$PROJECT_DIR/manage.py" \
+                        "$PROJECT_DIR/requirements.txt" \
+                        "$APP_DIR/"
+
+                    mkdir -p "$APP_DIR/frontend/dist"
+
+                    rsync -av --delete \
+                        "$PROJECT_DIR/frontend/dist/" \
+                        "$APP_DIR/frontend/dist/"
+                '''
             }
         }
 
-        stage('Remote Setup & Migrate') {
+        stage('Install Backend Dependencies') {
             steps {
-                sshagent([env.SSH_KEY]) {
-                    sh """
-                    ssh -o StrictHostKeyChecking=no ${DEPLOY_USER}@${DEPLOY_HOST} '
-                        set -e
+                sh '''
+                    set -e
+                    cd "$APP_DIR"
 
-                        echo "📁 Entering app directory"
-                        mkdir -p ${APP_DIR}
-                        cd ${APP_DIR}
+                    if [ ! -d venv ]; then
+                        python3 -m venv venv
+                    fi
 
-                        echo "🐍 Setting up Python environment"
-                        if [ ! -d venv ]; then
-                            python3 -m venv venv
-                        fi
+                    venv/bin/python -m pip install \
+                        -r requirements.txt
 
-                        source venv/bin/activate
+                    venv/bin/python -m pip install \
+                        gunicorn==27.0.1 uvicorn
+                '''
+            }
+        }
 
-                        echo "⬆️ Installing dependencies"
-                        pip install --upgrade pip
-                        pip install -r requirements.txt
+        stage('Database Migration') {
+            steps {
+                sh '''
+                    set -e
+                    cd "$APP_DIR"
 
-                        echo "🧠 Running migrations"
-                        python manage.py migrate --noinput
-
-                        echo "📦 Collect static files"
-                        python manage.py collectstatic --noinput || true
-                    '
-                    """
-                }
+                    venv/bin/python manage.py migrate --noinput
+                    venv/bin/python manage.py collectstatic --noinput
+                    venv/bin/python manage.py check
+                '''
             }
         }
 
         stage('Restart Services') {
             steps {
-                sshagent([env.SSH_KEY]) {
-                    sh """
-                    ssh -o StrictHostKeyChecking=no ${DEPLOY_USER}@${DEPLOY_HOST} '
-                        echo "🔄 Restarting services"
+                sh '''
+                    set -e
 
-                        sudo systemctl restart gunicorn || echo "⚠️ gunicorn not found"
-                        sudo systemctl restart fastapi || echo "⚠️ fastapi not found"
-                        sudo systemctl restart nginx || echo "⚠️ nginx not found"
-                    '
-                    """
-                }
+                    sudo -n /usr/bin/systemctl restart gunicorn.service
+                    sudo -n /usr/bin/systemctl restart fastapi.service
+                '''
             }
         }
 
         stage('Health Check') {
             steps {
-                sshagent([env.SSH_KEY]) {
-                    sh """
-                    ssh -o StrictHostKeyChecking=no ${DEPLOY_USER}@${DEPLOY_HOST} '
-                        echo "🩺 Running health check"
+                sh '''
+                    set -e
 
-                        curl -f http://localhost || {
-                            echo "❌ App not responding"
-                            exit 1
-                        }
-                    '
-                    """
-                }
+                    curl -fsS --retry 10 --retry-delay 3 \
+                        --retry-connrefused \
+                        http://127.0.0.1:8000/admin/ \
+                        -o /dev/null
+
+                    curl -fsS --retry 10 --retry-delay 3 \
+                        --retry-connrefused \
+                        http://127.0.0.1:8001/docs \
+                        -o /dev/null
+
+                    curl -fsS http://localhost/ \
+                        -o /dev/null
+
+                    systemctl is-active gunicorn
+                    systemctl is-active fastapi
+                    systemctl is-active nginx
+
+                    echo "Application is running successfully"
+                '''
             }
         }
     }
 
     post {
         success {
-            echo '✅ Deployment successful'
+            echo 'Deployment successful!'
+            echo 'Application: http://16.4.43.140'
         }
+
         failure {
-            echo '❌ Deployment failed – check logs'
+            echo 'Deployment failed. Check Jenkins console output.'
         }
     }
 }
